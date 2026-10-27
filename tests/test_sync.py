@@ -762,3 +762,75 @@ class TestRunFullPipeline:
         mock_ohlcv.assert_not_called()  # Phase 2b 不应执行
         mock_fill.assert_not_called()    # Phase 4 不应执行
         mock_index.assert_not_called()   # Phase 5 不应执行
+
+
+# ═══════════════════════════════════════════════════
+# 2026-10-27: 当天停牌股的最后交易日不能被覆盖
+# ═══════════════════════════════════════════════════
+
+class TestSuspendedStockNotOverwritten:
+    """增量同步对“当天停牌”的股票，不能拿今天的实时快照覆盖它停牌前那天的真实成交额。
+
+    事故（2026-10-26）：002827/605258/600621 当天停牌，腾讯 5 日线最后一行是 10-23，
+    实时快照为空 → amount 被兜底成 close×volume → INSERT OR REPLACE 覆盖了 10-23 的
+    真实成交额（偏差 1.7%~4.1%），并引发 022 的 realign 98 个因子失配超时。
+    """
+
+    def test_incremental_does_not_overwrite_suspended_last_day(self):
+        class FakeDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2024, 1, 5, 20, 0, 0)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sync = make_sync(tmp_dir)
+            conn = sqlite3.connect(sync.db_path)
+            for d in ["2024-01-02", "2024-01-03", "2024-01-04"]:
+                conn.execute(
+                    "INSERT OR REPLACE INTO stock_daily "
+                    "(symbol, date, open, high, low, close, volume, amount) "
+                    "VALUES (?, ?, 10, 11, 9, 10.5, 1e6, 1e7)",
+                    ("600000", d),
+                )
+            conn.commit()
+            conn.close()
+
+            # 停牌股：腾讯只返回停牌前的最后 3 天（最后一行 2024-01-04）；
+            # 今天（2024-01-05）没有数据 → 实时快照为空。
+            tc_df = pd.DataFrame({
+                "date": ["2024-01-02", "2024-01-03", "2024-01-04"],
+                "open": [10.0, 10.0, 10.0],
+                "close": [10.5, 10.5, 10.5],
+                "high": [11.0, 11.0, 11.0],
+                "low": [9.0, 9.0, 9.0],
+                "volume": [1e6, 1e6, 1e6],
+            })
+            with patch("sequoia_x.data.sync.datetime", FakeDatetime), \
+                 patch("sequoia_x.data.sync.DataSync.is_trade_day", return_value=True), \
+                 patch("sequoia_x.data.sync.DataSync._get_local_last_dates",
+                       return_value={"600000": "2024-01-04"}), \
+                 patch("sequoia_x.data.sync.DataEngine.get_local_symbols",
+                       return_value=["600000"]), \
+                 patch("sequoia_x.data.sync.DataSync.get_active_stocks",
+                       return_value={"symbols": ["600000"]}), \
+                 patch.object(TencentSource, "get_daily", return_value=tc_df), \
+                 patch.object(TencentSource, "get_realtime", return_value=None), \
+                 patch.object(SinaSource, "get_daily", return_value=None), \
+                 patch("baostock.login", return_value=MagicMock(error_code="0")), \
+                 patch("baostock.query_history_k_data_plus",
+                       return_value=make_bs_result([], error_code="10002007")):
+                result = sync.sync_daily(force=False)
+
+            assert result["status"] == "ok", result
+
+            conn = sqlite3.connect(sync.db_path)
+            row = conn.execute(
+                "SELECT amount, close FROM stock_daily "
+                "WHERE symbol='600000' AND date='2024-01-04'"
+            ).fetchone()
+            conn.close()
+            assert row is not None, "原有的 2024-01-04 行不应被删除"
+            assert abs(row[0] - 1e7) < 1, (
+                f"停牌股最后交易日成交额被覆盖：实际 {row[0]}，应为 1e7"
+            )
+            assert abs(row[1] - 10.5) < 1e-9

@@ -1029,6 +1029,15 @@ class DataSync:
                         if src == "tencent":
                             tc_code = TencentSource.to_baostock_code(bs_code)
                             tc_df = _tencent_inst.get_daily(tc_code, 5)
+                            # 2026-10-27 修复（停牌股成交额被覆盖）：get_daily 返回的是
+                            # “最近 N 条”，不是“从 start 开始”。当天停牌的股票，最后一行
+                            # 其实是它停牌前的最后一个交易日；而下面 amount 取自“今天”的
+                            # 实时快照（停牌时为空）→ 入库兜底成 close×volume → INSERT OR
+                            # REPLACE 把那天真实成交额覆盖掉（10-26 实测 3 只，偏差
+                            # 1.7%~4.1%，并引发 022 realign 98 个因子失配超时）。
+                            # 必须先按 start 过滤：过滤后为空 = 今天没有新数据 → 交给下个源。
+                            if tc_df is not None and not tc_df.empty and "date" in tc_df.columns:
+                                tc_df = tc_df[tc_df["date"].astype(str) >= start]
                             if tc_df is not None and not tc_df.empty:
                                 latest = tc_df.iloc[-1:].copy()
                                 if not latest.empty:
@@ -1063,6 +1072,10 @@ class DataSync:
                         elif src == "sina":
                             sina_code = to_sina_code(bs_code)
                             sina_df = _sina_inst.get_daily(sina_code, 5)
+                            # 2026-10-27 同上：Sina 返回的也是“最近 N 条”，停牌股的最后一
+                            # 行会早于 start；不过滤就会把旧日期的行当成“今天”写回。
+                            if sina_df is not None and not sina_df.empty and "date" in sina_df.columns:
+                                sina_df = sina_df[sina_df["date"].astype(str) >= start]
                             if sina_df is not None and not sina_df.empty:
                                 latest = sina_df.iloc[-1:].copy()
                                 if not latest.empty:
