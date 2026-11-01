@@ -479,9 +479,14 @@ class SimEngine:
             #   · target_weight 为 NULL（老数据 / 未启用）→ 权重 1.0 = 等权，行为与历史**完全一致**
             #   · 口径与回测一致（均值 1）：每只预算 = 基准预算 × 权重
             #   · 回滚开关：SimEngine(use_weights=False) → 忽略权重，回纯等权
+            #   ★ 2026-11-01 修复：原来写成 `_w <= 0 → 1.0`，把优化器明确给的 **0 权重**
+            #     也改成了满权重 ⇒ 下面 `if _w == 0` 的分支永远进不去，0 权重股会被照买。
+            #     现在只有 NULL（老数据）才回 1.0；0 保持 0 → 预算 0 → 不买（与回测同口径）。
             _w = signal.get("target_weight")
-            if not self.use_weights or _w is None or _w <= 0:
+            if not self.use_weights or _w is None:
                 _w = 1.0
+            elif _w < 0:
+                _w = 0.0  # 异常负数按 0 处理，避免负预算
             budget = min(base_budget * _w, cash_balance)
             buy_price = open_price * (1 + SLIPPAGE)
             max_shares = int(budget // buy_price // 100) * 100

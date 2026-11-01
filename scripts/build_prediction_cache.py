@@ -511,7 +511,7 @@ def _process_month_worker(args: tuple) -> tuple:
     _os.environ['MKL_NUM_THREADS'] = '1'
     _os.environ['NUMEXPR_NUM_THREADS'] = '1'
     print(f"[Worker {month}] 启动诊断: CPU核={_cpu_count} OMP=1 KMP清除 CWD={_cwd}"
-          f"{' extra=121维' if include_extra else ''}", flush=True)
+          f"{' extra=启用(维度见下一行 X.shape[2])' if include_extra else ''}", flush=True)
 
     # ── 加载 mmap 数据（使用绝对路径，子进程 CWD 可能不同）──
     # 缓存目录由父进程按 cfg.extra_features 计算（2026-08-07: 121维走新 hash 目录）

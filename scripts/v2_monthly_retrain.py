@@ -38,6 +38,10 @@ from sequoia_x.simulation.signals import submit_buy_signals
 logger = get_logger(__name__)
 
 SIM_V2_DB = str(PROJECT_DIR / "data" / "sim_v2.db")
+# LLM 模拟盘台账（2026-10-01 起搬到独立子项目 024_llm_hs300）。
+# ⚠️ 不能再用 settings.db_path：旧 LLM 盘的 sim_* 表已于 2026-10-09 归档清空，
+#    读它永远得到"本月无模拟盘交易数据"（2026-11-01 用户发现并修复）。
+LLM_HS300_DB = PROJECT_DIR.parent / "024_llm_hs300" / "data" / "sim_hs300.db"
 CACHE_PATH = PROJECT_DIR / "output/backtest_v2/prediction_cache.json"
 TOP_N_BUY = 20           # 每月买入数（2026-10-13 由 10 改为 20）
 #   依据：docs/2026-10-13_模拟盘权重与持仓数变更方案.md（定位决策 C：低回撤持有）
@@ -470,10 +474,16 @@ def main() -> None:
             prev_m, y = 12, y - 1
 
         # 合并两个模拟盘的月度报告：
-        #   V2  模拟盘 → sim_v2.db（独立库）
-        #   LLM 模拟盘 → settings.db_path（sequoia_v2.db 的 sim_* 表）
+        #   V2        模拟盘 → sim_v2.db（独立库）
+        #   LLM-HS300 模拟盘 → 024_llm_hs300/data/sim_hs300.db（2026-10-01 起独立台账）
+        #   ★ 2026-11-01 修复：原来读 settings.db_path（004 主库），但旧 LLM 盘的
+        #     sim_* 表已于 2026-10-09 归档清空 ⇒ 月报永远显示"本月无模拟盘交易数据"。
         v2_text = build_monthly_report_text(y, prev_m, SIM_V2_DB)
-        llm_text = build_monthly_report_text(y, prev_m, settings.db_path)
+        if LLM_HS300_DB.exists():
+            llm_text = build_monthly_report_text(y, prev_m, str(LLM_HS300_DB))
+        else:
+            llm_text = f"  ▶ 月度概况\n    LLM-HS300 台账不存在: {LLM_HS300_DB}"
+            logger.warning(f"LLM-HS300 台账不存在，月报该段无法生成: {LLM_HS300_DB}")
 
         if not v2_text and not llm_text:
             logger.info("V4/LLM 月度报告均为空，跳过")
@@ -482,7 +492,7 @@ def main() -> None:
             report.append("═══ V4 模拟盘 ═══")
             report.append(v2_text or "（本月无模拟盘交易数据）")
             report.append("")
-            report.append("═══ LLM 模拟盘 ═══")
+            report.append("═══ LLM-HS300 模拟盘 ═══")
             report.append(llm_text or "（本月无模拟盘交易数据）")
             push_daily_summary(settings, "\n".join(report))
             logger.info(f"V4+LLM 月度报告已推送（{y}-{prev_m:02d}）")

@@ -106,16 +106,21 @@ def _run_arm(tmp_path: Path, monkeypatch, symbols: list[str], weights: list,
 def test_target_weight_buy(tmp_path, monkeypatch, use_weights):
     """权重生效（use_weights=True）且回滚开关有效（False）。"""
     buy_date = _last_trade_date()
-    symbols = _pick_symbols(buy_date, n=4)
-    if len(symbols) < 4:
+    symbols = _pick_symbols(buy_date, n=5)
+    if len(symbols) < 5:
         pytest.skip("该交易日行情不足，跳过")
 
-    weights = [1.5, 1.0, 0.5, None]     # 最后一个验证"NULL=等权"
+    # 1.5 / 1.0 / 0.5 验证权重生效；0.0 验证"优化器明确不买"；None 验证"NULL=等权"
+    weights = [1.5, 1.0, 0.5, 0.0, None]
     got = _run_arm(tmp_path, monkeypatch, symbols, weights, use_weights, buy_date)
 
     # 被涨跌停/停牌取消的标的会不在 got 里 —— 只校验真正买到的
     checked = 0
     for sym, w in zip(symbols, weights):
+        if use_weights and w == 0:
+            # 2026-11-01 回归：权重 0 = 不买（回测同口径）。旧代码把 0 改成 1.0 照买。
+            assert sym not in got, f"{sym}: 权重 0 不应买入，实际买入 {got[sym]}"
+            continue
         if sym not in got:
             continue
         expect_w = 1.0 if (w is None or not use_weights) else w

@@ -117,7 +117,7 @@ def build_daily_summary_text(
         sold: 今日卖出列表。
         cancelled: 今日被取消的买入信号及原因。
         pending_sells: 标记为待卖出的持仓（明日开盘执行）。
-        max_positions: 持仓上限（LLM=20，V2=10），仅影响日报显示。
+        max_positions: 持仓上限（LLM=20，V2=20（2026-10-13 起）），仅影响日报显示。
         realized_pnl: 已实现盈亏合计（已平仓交易，2026-08-12 新增）。
         unrealized_pnl: 未实现盈亏合计（当前持仓浮盈浮亏，2026-08-12 新增）。
             展示拆分后，"持仓多只盈利但总收益为负"不再令人困惑

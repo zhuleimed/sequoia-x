@@ -8,7 +8,7 @@
      - 收盘价更新估值 + 13 条卖出规则评估 → 标记 pending_sell
   2. 月末清仓（模式 A，2026-08-17 定稿）：月末最后交易日（akshare 交易日历判定，
      不固定 30/31 日）以**当日收盘价**卖出全部持仓（liquidate_all_at_close）
-     → 重训后首个交易日满仓新 TOP10（与回测"月末强制清仓 + 月初满仓换仓"口径一致）
+     → 重训后首个交易日满仓新 TOP20（与回测"月末强制清仓 + 月初满仓换仓"口径一致）
   3. V2 组合日报推送（复用 reporter，wxpusher；月末清仓记录入"今日卖出"）
   4. 月末检测：今天是否月末最后交易日 → 日志提示重训 cron（每月 1 日 03:00）
 
@@ -33,6 +33,7 @@ sys.path.insert(0, str(PROJECT_DIR))
 
 from sequoia_x.core.config import get_settings
 from sequoia_x.core.logger import get_logger
+from sequoia_x.simulation.config import MAX_POSITIONS
 from sequoia_x.simulation.engine import SimEngine
 from sequoia_x.simulation.models import (
     get_account_summary,
@@ -99,7 +100,10 @@ def main() -> None:
     logger.info("=" * 60)
 
     # ── 1. V2 模拟盘日操作（T+1 模型，与 LLM 模拟盘同引擎）──
-    # V2 规则：持仓上限 10 只 × 每只 10 万（与回测 M4+TOP_N=10 一致，100万满仓）
+    # V2 规则：持仓上限 20 只 × 单票上限 10%（2026-10-13 起；与 TOP_N_BUY=20 对齐，100万满仓）
+    #   ★ 2026-11-01 修复：这里原来硬编码 max_positions=10，而 config.MAX_POSITIONS 已是 20
+    #     ⇒ TOP_N_BUY=20 的信号只有前 10 只被处理，其余永远 pending（生产变更静默未生效）。
+    #     现在直接引用 config 常量，杜绝两处数字再次漂移。
     #
     # v1.5.2(2026-09-05 固化) V4 长期卖出门槛 = hard_stop_only（用户拍板，见 memory
     #   min-hold-bug-and-month-end-hold 记 70月A/B 裁决）：去掉曾用于"9月一次性整改"的
@@ -111,7 +115,7 @@ def main() -> None:
     sim = SimEngine(
         settings,
         db_path=SIM_V2_DB,
-        max_positions=10,
+        max_positions=MAX_POSITIONS,
         per_stock_budget=100_000,
         allow_same_day=True,  # 重训信号凌晨产生，交易日当晚以当日开盘价买入（回测口径）
         push_tag="V2",  # 消息加【V2 N/N】前缀，与 LLM 模拟盘分组区分
@@ -132,7 +136,7 @@ def main() -> None:
         if eom_sold:
             logger.info(
                 f"📌 月末最后交易日：以收盘价清仓 {len(eom_sold)} 只 → "
-                f"下月重训后首日满仓新 TOP10（模式 A 月度换仓）"
+                f"下月重训后首日满仓新 TOP20（模式 A 月度换仓）"
             )
             result["sold"] = (result.get("sold") or []) + eom_sold
         else:
@@ -162,7 +166,7 @@ def main() -> None:
                 result.get("sold", []),
                 cancelled=result.get("cancelled"),
                 pending_sells=_pending_sells,
-                max_positions=10,
+                max_positions=MAX_POSITIONS,
                 realized_pnl=realized,
                 unrealized_pnl=unrealized,
             )
